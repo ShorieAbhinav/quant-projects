@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TSMOM Terminal</title>
+<style>
+:root{--bg:#04060b;--panel:#0a0f1b;--line:#172136;--text:#e8eefc;--dim:#7c8aa8;--blue:#3d7bff;--teal:#22d3c5;--grey:#8a93a8;--up:#2fd88f;--down:#ff5d6c}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font:13px ui-monospace,SFMono-Regular,Menlo,monospace;padding:12px}
+header{display:flex;gap:20px;align-items:center;flex-wrap:wrap;padding:6px 4px 14px}
+h1{font-size:15px;letter-spacing:.18em}h1 b{color:var(--blue)}
+.grid{display:grid;gap:10px;grid-template-columns:230px minmax(0,1fr) 270px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;animation:in .6s ease both;transition:border-color .25s}
+.panel:hover{border-color:#2a3d6b}
+@keyframes in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.col{display:flex;flex-direction:column;gap:10px;min-width:0}
+h2{font-size:11px;color:var(--dim);letter-spacing:.14em;text-transform:uppercase;margin-bottom:8px;font-weight:500}
+button{font:inherit;background:transparent;color:var(--dim);border:1px solid var(--line);border-radius:6px;padding:4px 9px;cursor:pointer;transition:.2s}
+button:hover{color:var(--text);border-color:var(--blue)}button.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.row{display:flex;gap:5px;flex-wrap:wrap}
+.inst{display:flex;justify-content:space-between;width:100%;border:0;border-left:2px solid transparent;border-radius:0;padding:6px 8px;opacity:.45}
+.inst.on{background:#101a31;border-left-color:var(--blue);opacity:1;color:var(--text)}
+label{display:block;color:var(--dim);margin-top:10px}input[type=range]{width:100%;accent-color:var(--blue)}
+canvas{width:100%;display:block;touch-action:none}.drag{cursor:grab}.drag:active{cursor:grabbing}
+.bar{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.read span{margin-right:14px}
+.stat{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)}.stat b{font-size:15px}
+.big{font-size:40px;font-weight:700;margin:2px 0 6px}
+table{width:100%;border-collapse:collapse}td,th{padding:5px 4px;text-align:right;border-bottom:1px solid var(--line)}th{color:var(--dim);font-weight:500}td:first-child,th:first-child{text-align:left}
+.up{color:var(--up)}.down{color:var(--down)}.dim{color:var(--dim)}
+.hbar{display:grid;grid-template-columns:36px 1fr 40px;gap:8px;align-items:center;margin:4px 0}
+.track{position:relative;height:8px;background:#0f1729;border-radius:4px}.fill{position:absolute;top:0;bottom:0;border-radius:4px;transition:all .6s cubic-bezier(.2,.8,.2,1)}
+#heat td{text-align:center;transition:background .5s}
+@media(max-width:1100px){.grid{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body>
+<header><h1><b>TSMOM</b> TERMINAL</h1><span class="dim" id="period"></span><span class="dim">Excess returns. Borrow and financing costs excluded.</span></header>
+<div class="grid">
+<div class="col">
+ <div class="panel"><h2>Instruments</h2><div class="row" id="groups"></div><div id="list"></div></div>
+ <div class="panel"><h2>Parameters</h2><div class="row" id="looks"></div>
+  <label>Vol target <span id="vtv"></span><input type="range" id="vt" min="5" max="60" step="5" value="40"></label>
+  <label>Cost <span id="cv"></span><input type="range" id="cost" min="0" max="50" value="10"></label>
+  <div class="row" style="margin-top:10px"><button id="reset">Reset to main spec</button></div></div>
+</div>
+<div class="col">
+ <div class="panel"><div class="bar"><div class="row" id="ranges"></div><button id="log">Log</button></div>
+  <div class="read" id="read"></div><canvas id="eq" class="drag" height="360"></canvas>
+  <div class="dim">Drag to move. Scroll to zoom. Double click to reset the view.</div></div>
+ <div class="panel"><h2>Drawdown</h2><canvas id="dd" class="drag" height="150"></canvas></div>
+ <div class="panel"><h2>TSMOM net Sharpe: cost (rows) by lookback (columns)</h2><table id="heat"></table></div>
+</div>
+<div class="col">
+ <div class="panel"><h2>TSMOM Sharpe</h2><div class="big" id="sh">0.00</div><div id="stats"></div><div class="dim" style="margin-top:8px">Choosing settings after seeing results is selection bias.</div></div>
+ <div class="panel"><h2>Positions for next month</h2><table id="pos"></table></div>
+ <div class="panel"><h2>Sharpe by instrument, gross</h2><div id="bars"></div></div>
+</div></div>
+<script>
+const D=__DATA__;
+const ALL=Object.values(D.universe).flat(),LOOKS=[1,3,6,9,12],N=D.dates.length;
+const NAMES=["TSMOM","Vol scaled long","Buy and hold"],COL=["#3d7bff","#22d3c5","#8a93a8"];
+const $=id=>document.getElementById(id);
+const S={sel:new Set(ALL),look:12,vt:.4,cost:10,range:"2008",log:false,hidden:new Set()};
+const ok=v=>v!==null&&v!==undefined;
+function run(look,cost,sel=S.sel,vt=S.vt){
+ const H=D.held[look],t=[...sel],prev=[{},{},{}],rows=[];
+ for(let i=0;i<N;i++){
+  const live=t.filter(k=>ok(H[k][i])&&ok(D.long[k][i])&&ok(D.excess[k][i])),n=live.length,net=[0,0,0],to=[0,0,0];
+  for(let s=0;s<3;s++){for(const k of t){
+    let w=0;if(live.includes(k))w=(s==0?H[k][i]*vt:s==1?D.long[k][i]*vt:1)/n;
+    if(i>0)to[s]+=Math.abs(w-(prev[s][k]||0));prev[s][k]=w;if(w)net[s]+=w*D.excess[k][i];}
+   net[s]-=to[s]*cost/1e4;}
+  if(n)rows.push({i,d:D.dates[i],net,to});
+ }
+ return rows;
+}
+const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
+const sd=a=>{const m=mean(a);return Math.sqrt(a.reduce((x,y)=>x+(y-m)**2,0)/(a.length-1))};
+const sharpe=a=>a.length>1&&sd(a)>0?mean(a)/sd(a)*Math.sqrt(12):NaN;
+function path(r){let w=1,p=1,W=[],DD=[];for(const x of r){w*=1+x;p=Math.max(p,w);W.push(w);DD.push(w/p-1)}return{W,DD}}
+function cut(rows){
+ if(!rows.length)return rows;
+ if(S.range.length==4)return rows.filter(r=>r.d>=S.range);
+ return rows.slice(-12*parseInt(S.range));
+}
+/* charts: current values ease toward targets; view is a movable window */
+let M={dates:[],eq:[],dd:[]},shown={eq:[],dd:[]},view=[0,1],goal=[0,1],hover=null,reveal=0;
+function draw(id,key){
+ const c=$(id),r=window.devicePixelRatio||1,w=c.clientWidth,h=+c.dataset.h;
+ if(c.width!=Math.round(w*r)){c.width=Math.round(w*r);c.height=Math.round(h*r);c.style.height=h+"px"}
+ const g=c.getContext("2d");g.setTransform(r,0,0,r,0,0);g.clearRect(0,0,w,h);
+ const n=M.dates.length;if(n<2)return;
+ const L=52,R=8,T=8,B=20,[a,b]=view,lo=Math.max(0,Math.floor(a)),hi=Math.min(n-1,Math.ceil(b));
+ const log=key=="eq"&&S.log,f=v=>log?Math.log(Math.max(v,1e-6)):v;
+ let min=Infinity,max=-Infinity;
+ shown[key].forEach((s,j)=>{if(!S.hidden.has(j))for(let i=lo;i<=hi;i++){const v=f(s[i]);min=Math.min(min,v);max=Math.max(max,v)}});
+ if(!isFinite(min))return;if(key=="dd")max=0;const pad=(max-min)*.07||.1;min-=pad;if(key=="eq")max+=pad;
+ const X=i=>L+(i-a)/(b-a)*(w-L-R),Y=v=>T+(max-f(v))/(max-min)*(h-T-B);
+ g.font="11px ui-monospace,Menlo,monospace";g.lineWidth=1;
+ for(let k=0;k<=4;k++){const q=min+(max-min)*k/4,v=log?Math.exp(q):q,y=T+(max-q)/(max-min)*(h-T-B);
+  g.strokeStyle="#141d31";g.beginPath();g.moveTo(L,y);g.lineTo(w-R,y);g.stroke();
+  g.fillStyle="#7c8aa8";g.textAlign="right";g.fillText(key=="eq"?"$"+v.toFixed(2):(v*100).toFixed(0)+"%",L-6,y+4)}
+ g.textAlign="center";const step=Math.max(1,Math.round((b-a)/6));
+ for(let i=Math.ceil(lo/step)*step;i<=hi;i+=step){const x=X(i);if(x>L+20&&x<w-30)g.fillText(M.dates[i].slice(0,7),x,h-5)}
+ g.save();g.beginPath();g.rect(L,0,(w-L-R)*reveal,h);g.clip();
+ [2,1,0].forEach(j=>{if(S.hidden.has(j))return;const s=shown[key][j];g.beginPath();
+  for(let i=lo;i<=Math.min(n-1,hi+1);i++){i==lo?g.moveTo(X(i),Y(s[i])):g.lineTo(X(i),Y(s[i]))}
+  g.strokeStyle=COL[j];g.lineWidth=j==0?2.2:1.3;g.lineJoin="round";g.stroke();
+  if(j==0){g.lineTo(X(Math.min(n-1,hi+1)),key=="eq"?h-B:Y(0));g.lineTo(X(lo),key=="eq"?h-B:Y(0));g.closePath();
+   const gr=g.createLinearGradient(0,0,0,h);gr.addColorStop(0,"rgba(61,123,255,.28)");gr.addColorStop(1,"rgba(61,123,255,.03)");g.fillStyle=gr;g.fill()}});
+ g.restore();
+ if(hover!==null&&hover>=lo&&hover<=hi){const x=X(hover);g.strokeStyle="#3a4a70";g.setLineDash([3,4]);g.beginPath();g.moveTo(x,T);g.lineTo(x,h-B);g.stroke();g.setLineDash([]);
+  shown[key].forEach((s,j)=>{if(S.hidden.has(j))return;g.fillStyle=COL[j];g.beginPath();g.arc(x,Y(s[hover]),3.5,0,7);g.fill()})}
+}
+function readout(){
+ const n=M.dates.length;if(!n){$("read").textContent="";return}
+ const i=hover===null?n-1:Math.min(n-1,Math.max(0,hover));
+ $("read").innerHTML=`<span class="dim">${M.dates[i].slice(0,7)}</span>`+NAMES.map((s,j)=>`<span data-j="${j}" style="color:${COL[j]};cursor:pointer;opacity:${S.hidden.has(j)?.35:1}">${s} $${M.eq[j][i].toFixed(2)}</span>`).join("");
+}
+function frame(){
+ for(const k of["eq","dd"])shown[k].forEach((s,j)=>s.forEach((v,i)=>s[i]=v+(M[k][j][i]-v)*.16));
+ view=view.map((v,i)=>v+(goal[i]-v)*.22);reveal+=(1-reveal)*.07;
+ draw("eq","eq");draw("dd","dd");requestAnimationFrame(frame);
+}
+function clamp(a,b){const n=M.dates.length-1,s=Math.min(n,Math.max(6,b-a));a=Math.min(n-s,Math.max(0,a));return[a,a+s]}
+for(const id of["eq","dd"]){
+ const c=$(id);c.dataset.h=c.getAttribute("height");let last=null;
+ const at=e=>{const r=c.getBoundingClientRect();return Math.min(1,Math.max(0,(e.clientX-r.left-52)/(r.width-60)))};
+ c.onpointerdown=e=>{last=e.clientX;c.setPointerCapture(e.pointerId)};
+ c.onpointerup=c.onpointercancel=()=>last=null;
+ c.onpointermove=e=>{if(last!==null){const d=(e.clientX-last)/(c.clientWidth-60)*(goal[1]-goal[0]);last=e.clientX;goal=clamp(goal[0]-d,goal[1]-d)}
+  hover=Math.round(view[0]+at(e)*(view[1]-view[0]));readout()};
+ c.onpointerleave=()=>{hover=null;readout()};
+ c.addEventListener("wheel",e=>{e.preventDefault();const p=at(e),s=goal[1]-goal[0],m=goal[0]+p*s,z=s*Math.exp(e.deltaY*.0015);goal=clamp(m-p*z,m+(1-p)*z)},{passive:false});
+ c.ondblclick=()=>goal=[0,M.dates.length-1];
+}
+$("read").onclick=e=>{const j=e.target.dataset.j;if(j===undefined)return;S.hidden.has(+j)?S.hidden.delete(+j):S.hidden.add(+j);readout()};
+const anim={};
+function count(el,to,fmt){const k=el.id,from=anim[k]??0,t0=performance.now();anim[k]=isFinite(to)?to:0;
+ const tick=t=>{const p=Math.min(1,(t-t0)/500),e=1-(1-p)**3;el.textContent=isFinite(to)?fmt(from+(to-from)*e):"n/a";if(p<1)requestAnimationFrame(tick)};requestAnimationFrame(tick)}
+const pct=v=>(v*100).toFixed(1)+"%";
+["Annual excess return","Annual volatility","Max drawdown","Monthly turnover","Buy and hold Sharpe","Vol scaled long Sharpe"].forEach((s,i)=>$("stats").insertAdjacentHTML("beforeend",`<div class="stat"><span class="dim">${s}</span><b id="s${i}"></b></div>`));
+function buttons(box,items,isOn,click){const el=$(box);el.innerHTML="";items.forEach(([label,v])=>{const b=document.createElement("button");b.textContent=label;if(isOn(v))b.className="on";b.onclick=()=>{click(v);update()};el.appendChild(b)})}
+const same=a=>a.length==S.sel.size&&a.every(k=>S.sel.has(k));
+function update(){
+ buttons("groups",[["All",ALL],...Object.entries(D.universe).map(([k,v])=>[k,v])],same,v=>S.sel=new Set(v));
+ buttons("looks",LOOKS.map(l=>[l+"M",l]),v=>v==S.look,v=>S.look=v);
+ buttons("ranges",[["1Y","1"],["3Y","3"],["5Y","5"],["10Y","10"],["2008+","2008"],["2010+","2010"],["Max","1900"]],v=>v==S.range,v=>S.range=v);
+ $("log").className=S.log?"on":"";$("vtv").textContent=Math.round(S.vt*100)+"%";$("cv").textContent=S.cost+" bps";
+ const list=$("list");list.innerHTML="";
+ for(const k of ALL){const v=D.target[S.look][k],b=document.createElement("button");b.className="inst"+(S.sel.has(k)?" on":"");
+  b.innerHTML=`<span>${k}</span><span class="${v>0?"up":v<0?"down":"dim"}">${ok(v)?(v*S.vt).toFixed(2)+"x":"n/a"}</span>`;
+  b.onclick=()=>{S.sel.has(k)?S.sel.delete(k):S.sel.add(k);update()};list.appendChild(b)}
+ const rows=cut(run(S.look,S.cost)),cols=[0,1,2].map(s=>rows.map(r=>r.net[s])),paths=cols.map(path);
+ const changed=rows.length!=M.dates.length||(rows[0]&&rows[0].d!=M.dates[0]);
+ M={dates:rows.map(r=>r.d),eq:paths.map(p=>p.W),dd:paths.map(p=>p.DD)};
+ if(changed){shown={eq:M.eq.map(a=>a.slice()),dd:M.dd.map(a=>a.slice())};view=goal=[0,Math.max(1,rows.length-1)];reveal=0;hover=null}
+ $("period").textContent=rows.length?`${rows[0].d.slice(0,7)} to ${rows.at(-1).d.slice(0,7)} · ${S.sel.size} instruments`:"Pick at least one instrument";
+ const ts=cols[0],has=ts.length>1;
+ count($("sh"),sharpe(ts),v=>v.toFixed(2));
+ [[has?mean(ts)*12:NaN,pct],[has?sd(ts)*Math.sqrt(12):NaN,pct],[has?Math.min(...paths[0].DD):NaN,pct],[has?mean(rows.map(r=>r.to[0])):NaN,pct],[sharpe(cols[2]),v=>v.toFixed(2)],[sharpe(cols[1]),v=>v.toFixed(2)]].forEach(([v,f],i)=>count($("s"+i),v,f));
+ const live=ALL.filter(k=>S.sel.has(k)&&ok(D.target[S.look][k]));
+ $("pos").innerHTML="<tr><th>Ticker</th><th>Side</th><th>Size</th><th>Weight</th></tr>"+live.map(k=>{const p=D.target[S.look][k]*S.vt;return`<tr><td>${k}</td><td class="${p>0?"up":p<0?"down":"dim"}">${p>0?"LONG":p<0?"SHORT":"FLAT"}</td><td>${p.toFixed(2)}x</td><td>${pct(p/live.length)}</td></tr>`}).join("");
+ const first=rows.length?rows[0].i:N,end=rows.length?rows.at(-1).i:-1;
+ const by=ALL.filter(k=>S.sel.has(k)).map(k=>{const a=[];for(let i=first;i<=end;i++){const h=D.held[S.look][k][i],x=D.excess[k][i];if(ok(h)&&ok(x))a.push(h*S.vt*x)}return[k,sharpe(a)]}).filter(x=>isFinite(x[1])).sort((a,b)=>b[1]-a[1]);
+ const top=Math.max(.5,...by.map(x=>Math.abs(x[1])));
+ by.forEach(([k,v],i)=>{let r=$("bars").children[i];if(!r){$("bars").insertAdjacentHTML("beforeend",'<div class="hbar"><span></span><div class="track"><div class="fill"></div></div><span></span></div>');r=$("bars").children[i]}
+  r.children[0].textContent=k;r.children[2].textContent=v.toFixed(2);const f=r.querySelector(".fill"),s=Math.abs(v)/top*50;f.style.left=(v<0?50-s:50)+"%";f.style.width=s+"%";f.style.background=v<0?"var(--down)":"var(--blue)"});
+ while($("bars").children.length>by.length)$("bars").lastChild.remove();
+ $("heat").innerHTML="<tr><th>bps</th>"+LOOKS.map(l=>`<th style="text-align:center">${l}M</th>`).join("")+"</tr>"+[0,5,10,20].map(c=>`<tr><td>${c}</td>`+LOOKS.map(l=>{const v=sharpe(cut(run(l,c)).map(r=>r.net[0]));return isFinite(v)?`<td style="background:rgba(${v<0?"255,93,108":"61,123,255"},${Math.min(.75,Math.abs(v))})">${v.toFixed(2)}</td>`:"<td>n/a</td>"}).join("")+"</tr>").join("");
+ readout();
+}
+$("vt").oninput=e=>{S.vt=e.target.value/100;update()};
+$("cost").oninput=e=>{S.cost=+e.target.value;update()};
+$("log").onclick=()=>{S.log=!S.log;update()};
+$("reset").onclick=()=>{Object.assign(S,{sel:new Set(ALL),look:12,vt:.4,cost:10,range:"2008",log:false});S.hidden.clear();$("vt").value=40;$("cost").value=10;update()};
+update();frame();
+</script></body></html>
