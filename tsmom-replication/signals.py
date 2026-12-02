@@ -2,7 +2,7 @@ import pandas as pd
 import numpy as np
 from pandas.core.window import ewm
 
-from data import load_prices
+from data import load_prices, load_tbill
 
 def daily_returns(px):
     return px.pct_change(fill_method = None)
@@ -19,12 +19,26 @@ def to_month_end(daily_df):
 def monthly_returns(px):
     return to_month_end(px).pct_change(fill_method = None)
 
+def monthly_rf(tbill):
+    return to_month_end(tbill).shift(1) / 12
+
+def excess_lookback(px, rf, lookback = 12):
+    asset = to_month_end(px).pct_change(lookback, fill_method = None)
+    cash = (1 + rf).rolling(lookback).apply(np.prod, raw = True) - 1
+    return asset.sub(cash.reindex(asset.index), axis = 0)
+
+def target_positions(px, tbill, lookback = 12, vol_target = 0.40):
+    signal = np.sign(excess_lookback(px, monthly_rf(tbill), lookback))
+    vol = to_month_end(ex_ante_vol(daily_returns(px)))
+    return signal * (vol_target / vol)
+
 if __name__ ==  "__main__":
     px = load_prices()
-    daily_ret = daily_returns(px)
-    vol = to_month_end(ex_ante_vol(daily_ret))
-    monthly_ret = monthly_returns(px)
+    tbill = load_tbill()
+    target = target_positions(px, tbill)
+    held = target.shift(1)  # set at end of t, earns month t+1
 
-    print(monthly_ret[["SPY", "IEF", "USO"]].tail())
-    print(vol[["SPY", "IEF", "USO"]].tail())
-    print(vol.loc["2008-10-31", ["SPY", "IEF", "USO"]]) 
+    cols = ["SPY", "IEF", "USO"]
+    print(target[cols].tail(3).round(2))
+    print(held[cols].tail(3).round(2))
+    print(target.apply(pd.Series.first_valid_index))
