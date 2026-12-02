@@ -2,6 +2,8 @@
 
 A replication of Moskowitz, Ooi and Pedersen (2012), "Time Series Momentum", using 14 liquid ETFs in place of futures, with robustness checks and an interactive trading terminal.
 
+Full write up: [REPORT.md](REPORT.md)
+
 ## Strategy
 
 1. Signal: sign of the 12 month return in excess of Treasury bills
