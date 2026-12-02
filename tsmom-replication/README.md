@@ -1,49 +1,76 @@
-# CS/SE 4348.005 Operating Systems Concepts: Project 1
+# Time Series Momentum Replication
 
-## Team Members
-- Abhinav Shorie
-- [Partner Name]
+A replication of Moskowitz, Ooi and Pedersen (2012), "Time Series Momentum", using 14 liquid ETFs in place of futures, with robustness checks and an interactive trading terminal.
 
-## Description
-A concurrent prefix sum program for Linux. The main process reads the input array, creates m worker processes with fork(), and the workers run the Hillis and Steele algorithm in shared memory created with shmget(). Each iteration, the indices 0 to n-1 are divided as evenly as possible among the workers, and each index is computed by exactly one worker. A separate row of flags in shared memory acts as the barrier for each iteration, so no worker starts the next iteration until all workers finish the current one. No locks, semaphores, or atomic instructions are used. The main process waits for all workers, writes the output file, detaches from shared memory, and removes the shared memory segment.
+## Strategy
 
-## Build
-Run on a department machine (cs1, cs2, or giant):
+1. Signal: sign of the 12 month return in excess of Treasury bills
+2. Size: 40% divided by ex ante volatility (EWMA, 60 day center of mass)
+3. Rebalance monthly, lagged one month to avoid lookahead
+4. Equal weight across instruments with a live signal
 
-    make
+## Results (January 2008 to November 2026)
 
-This produces the executable my-sum. To remove it:
+| Strategy | Sharpe, gross | Sharpe, 10 bps cost |
+|---|---|---|
+| Time series momentum | 0.48 | 0.41 |
+| Volatility scaled long only | 0.16 | 0.15 |
+| Buy and hold | 0.28 | 0.28 |
 
-    make clean
+* Alpha against buy and hold at 10 bps: 7.8% a year (t = 2.03)
+* t statistic of the mean return: 1.86, so the evidence is modest
+* Positive from 3 to 12 month lookbacks, negative at 1 month
+* Return persistence and the momentum smile were not statistically significant
 
-## Run
-    ./my-sum n m input_file output_file
+Borrow fees and financing spreads are not modeled. Numbers will shift as new data arrives.
 
-- n: number of elements to read from the input file (n must be at least 1)
-- m: number of worker processes (1 <= m <= n)
-- input_file: at least n whitespace separated signed integers
-- output_file: receives exactly n whitespace separated prefix sums
+## Universe
 
-Example:
+| Class | ETFs |
+|---|---|
+| Equity | SPY, EFA, EEM, IWM |
+| Bonds | IEF, TLT, LQD |
+| Commodity | GLD, SLV, DBC, USO |
+| Currency | FXE, FXY, FXB |
 
-    echo "1 2 3 4 5 6 7 8" > input.txt
-    ./my-sum 8 5 input.txt output.txt
-    cat output.txt
+## Setup
 
-Expected output:
+```bash
+cd tsmom-replication
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
 
-    1 3 6 10 15 21 28 36
+## Usage
 
-## Error Handling
-On an error the program prints a message to standard error, exits with status 1, stops any workers, detaches from shared memory, and removes the shared memory segment. Handled cases include:
-- wrong number of arguments
-- invalid n or m (non integer, n <= 0, m <= 0, or m > n)
-- failure to open, read, or write a file
-- fewer than n valid integers in the input file
-- failure of fork, shmget, shmat, shmdt, shmctl, or waitpid
-- abnormal termination of a worker process
+```bash
+python backtest.py      # lookahead checks and headline results
+python stats.py         # costs, drawdown, regression, per instrument Sharpe
+python robustness.py    # lookbacks, subperiods, smile, delay, persistence
+python export.py        # build and open the trading terminal
+streamlit run app.py    # alternative Streamlit dashboard
+```
 
 ## Files
-- my-sum.cpp: source code
-- Makefile: builds my-sum with g++ (C++17)
-- README.md: this file
+
+| File | Purpose |
+|---|---|
+| `data.py` | Downloads ETF prices and the T bill rate |
+| `signals.py` | Returns, volatility, signal and position sizing |
+| `backtest.py` | Lagged positions, benchmarks and lookahead checks |
+| `stats.py` | Costs, turnover, drawdown and HAC regression |
+| `robustness.py` | Replication and stress tests |
+| `export.py`, `terminal_template.html` | Standalone trading terminal |
+| `app.py` | Streamlit dashboard |
+
+## Limitations
+
+* ETFs are a proxy for 58 futures and forwards, with less breadth and history
+* The universe was selected with hindsight
+* Turnover ignores weight drift within a month
+* Data comes from Yahoo Finance through `yfinance`
+
+## Reference
+
+Moskowitz, T. J., Ooi, Y. H. and Pedersen, L. H. (2012). Time series momentum. Journal of Financial Economics, 104(2), 228 to 250.
